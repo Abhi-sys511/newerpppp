@@ -21,6 +21,24 @@ class Project(models.Model):
     def __str__(self):
         return f"Project for {self.customer.username} - {self.status}"
 
+    def save(self, *args, **kwargs):
+        is_new = self.pk is None
+        old_status = None
+        if not is_new:
+            old_status = Project.objects.get(pk=self.pk).status
+            
+        super().save(*args, **kwargs)
+        
+        if self.status == "COMPLETED" and (is_new or old_status != "COMPLETED"):
+            Invoice.objects.get_or_create(
+                project=self,
+                defaults={
+                    'customer': self.customer,
+                    'amount': self.quotation.total_amount,
+                    'status': 'UNPAID'
+                }
+            )
+
 class Invoice(models.Model):
     STATUS_CHOICES = (
         ("UNPAID", "Unpaid"),

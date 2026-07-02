@@ -8,16 +8,55 @@ export const AuthProvider = ({ children }) => {
   const [token, setToken] = useState(localStorage.getItem('token') || null);
   const [loading, setLoading] = useState(true);
 
-  const api = axios.create({
-    baseURL: 'http://localhost:8000/api/',
-  });
+  const logout = () => {
+    localStorage.removeItem('token');
+    localStorage.removeItem('refreshToken');
+    setToken(null);
+    setUser(null);
+  };
 
-  api.interceptors.request.use((config) => {
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
-  });
+  const api = React.useMemo(() => {
+    const instance = axios.create({
+      baseURL: 'http://localhost:8000/api/',
+    });
+
+    instance.interceptors.request.use((config) => {
+      const token = localStorage.getItem('token');
+      if (token) {
+        config.headers.Authorization = `Bearer ${token}`;
+      }
+      return config;
+    });
+
+    instance.interceptors.response.use(
+      (response) => response,
+      async (error) => {
+        const originalRequest = error.config;
+        if (error.response?.status === 401 && !originalRequest._retry) {
+          originalRequest._retry = true;
+          try {
+            const refreshToken = localStorage.getItem('refreshToken');
+            if (refreshToken) {
+              const res = await axios.post('http://localhost:8000/api/auth/token/refresh/', {
+                refresh: refreshToken,
+              });
+              const newAccessToken = res.data.access;
+              localStorage.setItem('token', newAccessToken);
+              setToken(newAccessToken);
+              originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
+              return instance(originalRequest);
+            }
+          } catch (refreshError) {
+            logout();
+            return Promise.reject(refreshError);
+          }
+        }
+        return Promise.reject(error);
+      }
+    );
+
+    return instance;
+  }, []);
 
   useEffect(() => {
     if (token) {
@@ -38,20 +77,26 @@ export const AuthProvider = ({ children }) => {
 
   const login = async (username, password) => {
     const res = await api.post('auth/login/', { username, password });
-    localStorage.setItem('token', res.data.access);
-    setToken(res.data.access);
+    const accessToken = res.data.access;
+    const refreshToken = res.data.refresh;
+
+    localStorage.setItem('token', accessToken);
+    localStorage.setItem('refreshToken', refreshToken);
+
+    // Fetch the user profile immediately using the newly obtained access token
+    const userRes = await api.get('auth/me/', {
+      headers: {
+        Authorization: `Bearer ${accessToken}`
+      }
+    });
+
+    setUser(userRes.data);
+    setToken(accessToken);
   };
 
   const register = async (userData) => {
     await api.post('auth/register/', userData);
-    // auto login after register
     await login(userData.username, userData.password);
-  };
-
-  const logout = () => {
-    localStorage.removeItem('token');
-    setToken(null);
-    setUser(null);
   };
 
   return (
